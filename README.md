@@ -54,29 +54,26 @@ Input Data → Quantum Encoding → Noise Injection → Visualization → Mitiga
 
 ## 📁 Project Structure
 
+```text
 qunoise/
-│
 ├── static/
 │   ├── css/
 │   ├── img/
 │   ├── js/
 │   └── uploads/
-│
 ├── templates/
-│   ├── index.html
-│   ├── visualization.html
-│   ├── methods.html
-│   ├── benchmarks.html
-│   ├── benchmarks_noise.html
-│   ├── benchmarks_mit.html
-│   ├── docs.html
 │   ├── about.html
-│   └── base.html
-│
+│   ├── base.html
+│   ├── benchmarks.html
+│   ├── benchmarks_mit.html
+│   ├── benchmarks_noise.html
+│   ├── docs.html
+│   ├── index.html
+│   ├── methods.html
+│   └── visualization.html
 ├── app.py
 └── README.md
-
----
+```
 
 ## ⚙️ Installation
 
@@ -164,12 +161,6 @@ Compare:
 - Noise analysis in NISQ devices
 - Educational demonstrations
 - Visualization-driven debugging of quantum models
-
----
-
-## 📸 Screenshots
-
-(Add your screenshots here)
 
 ---
 
