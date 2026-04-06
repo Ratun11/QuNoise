@@ -1,0 +1,324 @@
+{% extends "base.html" %}
+{% block title %}Mitigation Methods · QNoise Studio{% endblock %}
+{% block content %}
+<section class="page">
+  <div class="container">
+    <h1 class="page-title">Noise Mitigation (Interactive)</h1>
+    <p class="page-desc">
+      Choose a single noise configuration (γ, λ, p, depth, jitter). Then visualize:
+      <strong>(1)</strong> noiseless reference, <strong>(2)</strong> noisy without mitigation,
+      <strong>(3)</strong> one or more <em>mitigation methods</em> (ZNE, PEC, CDR, MEM) on both a signal and an image.
+      Changing any noise parameter will <em>clear</em> existing mitigations.
+    </p>
+
+    <style>
+      .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+      .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+      .panel h2 { font-size: 1.25rem; }
+      .caption { font-size: 0.95rem; }
+      .mit-list { list-style: none; padding-left: 0; display: grid; gap: .5rem; }
+      .mit-list li { display: grid; grid-template-columns: 1fr auto; gap: .5rem; align-items: center; }
+      .row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+      .muted { opacity: .8; }
+      .small { font-size: .95rem; }
+      .img-row { display: flex; gap: 1rem; align-items: flex-start; flex-wrap: wrap; }
+      canvas { max-width: 100%; }
+      .thumb { border: 1px solid #ddd; border-radius: 8px; }
+    </style>
+
+    <section class="panel translucent">
+      <h2>Noise & Inputs</h2>
+      <div class="grid2">
+        <form id="noiseForm" onsubmit="return false;" class="grid2">
+          <label>Amplitude damping γ
+            <input id="gamma" type="range" min="0" max="1" step="0.001" value="0.20" oninput="v_gamma.textContent=this.value">
+            <span id="v_gamma" class="val">0.20</span>
+          </label>
+          <label>Phase damping λ
+            <input id="lam"   type="range" min="0" max="1" step="0.001" value="0.10" oninput="v_lam.textContent=this.value">
+            <span id="v_lam" class="val">0.10</span>
+          </label>
+          <label>Depolarizing p
+            <input id="pdep"  type="range" min="0" max="1" step="0.001" value="0.05" oninput="v_pdep.textContent=this.value">
+            <span id="v_pdep" class="val">0.05</span>
+          </label>
+          <label>Depth (Ry layers)
+            <input id="depth" type="range" min="1" max="12" step="1" value="1" oninput="v_depth.textContent=this.value">
+            <span id="v_depth" class="val">1</span>
+          </label>
+          <label>Jitter scale
+            <input id="jitter" type="number" min="0" step="0.1" value="0.0">
+          </label>
+
+          <div class="row">
+            <strong>Signal:</strong>
+            <label>Type
+              <select id="signal">
+                <option value="sine" selected>Sine</option>
+                <option value="square">Square</option>
+                <option value="triangle">Triangle</option>
+                <option value="sawtooth">Sawtooth</option>
+                <option value="chirp">Chirp</option>
+                <option value="step">Step</option>
+                <option value="expdecay">Exp. Decay</option>
+              </select>
+            </label>
+            <label>Freq <input id="freq" type="number" step="0.1" value="2.0"></label>
+            <label>Amp <input id="amp" type="number" step="0.1" value="1.0"></label>
+          </div>
+
+          <div class="row">
+            <strong>Image:</strong>
+            <label>Height <input id="imgH" type="number" min="80" max="512" value="224"></label>
+            <label>Source URL <input id="imgURL" type="text" size="40" value="https://cdn.wallpapersafari.com/53/57/HWpn6R.jpg"></label>
+            <label>
+              or Upload <input id="imgFile" type="file" accept="image/*">
+            </label>
+            <button id="uploadBtn" type="button">Upload</button>
+            <span id="uploadMsg" class="small muted"></span>
+          </div>
+
+          <div class="row">
+            <button id="applyNoise" type="button">Apply Noise (reset mitigations)</button>
+          </div>
+        </form>
+
+        <div>
+          <h3>Add a mitigation</h3>
+          <div class="row">
+            <label>Method
+              <select id="mitMethod">
+                <option value="zne" selected>ZNE</option>
+                <option value="pec">PEC</option>
+                <option value="cdr">CDR</option>
+                <option value="mem">MEM</option>
+              </select>
+            </label>
+
+            <label class="hint mono" id="paramLabel">param:</label>
+            <input id="mitParam" type="number" step="1" value="3">
+            <button id="addMit" type="button">Add mitigation line</button>
+          </div>
+          <p class="small muted" id="paramHelp">
+            ZNE: number of λ points (e.g., 3–7). PEC: scale [0..2]. CDR: weight [0..1]. MEM: ε [0..1].
+          </p>
+
+          <ul id="mitList" class="mit-list"></ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Signal — clean vs noisy vs mitigated</h2>
+      <img id="sigPlot" class="thumb" alt="signal plot" />
+      <p class="caption" id="sigCap"></p>
+    </section>
+
+    <section class="panel">
+      <h2>Image — clean vs noisy vs mitigated</h2>
+      <div class="img-row">
+        <div>
+          <div class="small muted">Clean</div>
+          <img id="imgClean" class="thumb" />
+        </div>
+        <div>
+          <div class="small muted">Noisy (no mitigation)</div>
+          <img id="imgNoisy" class="thumb" />
+        </div>
+        <div id="imgMitGroup"></div>
+      </div>
+      <p class="caption" id="imgCap"></p>
+    </section>
+  </div>
+</section>
+
+<script>
+(function(){
+  const $ = (id) => document.getElementById(id);
+
+  // --- state ---
+  const mitigations = []; // {method, param}
+  let lastNoiseKey = "";  // reset guard
+
+  // param UI help
+  const methodToDefaults = {
+    zne: { label: "ZNE λ-count", step: 1, value: 3 },
+    pec: { label: "PEC scale",   step: 0.1, value: 1.0 },
+    cdr: { label: "CDR weight",  step: 0.05, value: 0.5 },
+    mem: { label: "MEM ε",       step: 0.05, value: 0.2 }
+  };
+
+  $("mitMethod").addEventListener("change", () => {
+    const m = $("mitMethod").value;
+    const d = methodToDefaults[m];
+    $("paramLabel").textContent = d.label + ":";
+    $("mitParam").step = d.step;
+    $("mitParam").value = d.value;
+  });
+
+  // image upload
+  $("uploadBtn").addEventListener("click", async () => {
+    const f = $("imgFile").files[0];
+    if (!f) return;
+    const fd = new FormData();
+    fd.append("file", f);
+    $("uploadMsg").textContent = "Uploading…";
+    try {
+      const res = await fetch("{{ url_for('upload_image') }}", { method: "POST", body: fd });
+      const j = await res.json();
+      $("uploadMsg").textContent = j.ok ? "Uploaded ✓" : ("Error: " + (j.error || "upload failed"));
+      refreshAll(); // show uploaded immediately
+    } catch (e) {
+      $("uploadMsg").textContent = "Upload failed";
+    }
+  });
+
+  // noise key builder (if this changes, clear mitigations)
+  function buildNoiseKey(){
+    const g = $("gamma").value, l = $("lam").value, p = $("pdep").value, d = $("depth").value, j = $("jitter").value;
+    const sig = $("signal").value, f = $("freq").value, a = $("amp").value;
+    const url = $("imgURL").value, h = $("imgH").value;
+    return JSON.stringify({g,l,p,d,j,sig,f,a,url,h});
+  }
+
+  // Clear all mitigations (required when noise level changes)
+  function clearMitigations(){
+    mitigations.length = 0;
+    $("mitList").innerHTML = "";
+    $("imgMitGroup").innerHTML = "";
+  }
+
+  // wire noise input changes to clear mitigations
+  ["gamma","lam","pdep","depth","jitter","signal","freq","amp","imgURL","imgH"].forEach(id => {
+    $(id).addEventListener("input", () => {
+      const key = buildNoiseKey();
+      if (key !== lastNoiseKey) {
+        clearMitigations();
+      }
+    });
+  });
+
+  $("applyNoise").addEventListener("click", () => {
+    clearMitigations();
+    lastNoiseKey = buildNoiseKey();
+    refreshAll();
+  });
+
+  $("addMit").addEventListener("click", () => {
+    // enforce same-noise regime: if noise changed since last apply, reset first
+    const key = buildNoiseKey();
+    if (lastNoiseKey && key !== lastNoiseKey) {
+      clearMitigations();
+      lastNoiseKey = key; // accept new noise & proceed
+    } else if (!lastNoiseKey) {
+      lastNoiseKey = key;
+    }
+
+    const method = $("mitMethod").value;
+    const param  = parseFloat($("mitParam").value);
+    mitigations.push({ method, param });
+    renderMitList();
+    refreshAll();
+  });
+
+  function renderMitList(){
+    const ul = $("mitList");
+    ul.innerHTML = "";
+    mitigations.forEach((m, idx) => {
+      const li = document.createElement("li");
+      li.innerHTML = `<span class="mono">${m.method.toUpperCase()} (param=${m.param})</span> <button data-idx="${idx}" class="danger small">Remove</button>`;
+      li.querySelector("button").addEventListener("click", (e) => {
+        const i = parseInt(e.target.getAttribute("data-idx"), 10);
+        mitigations.splice(i, 1);
+        renderMitList();
+        refreshAll();
+      });
+      ul.appendChild(li);
+    });
+  }
+
+  function qsCommon(){
+    const params = new URLSearchParams();
+    params.set("gamma",  $("gamma").value);
+    params.set("lam",    $("lam").value);
+    params.set("pdep",   $("pdep").value);
+    params.set("depth",  $("depth").value);
+    params.set("jitter", $("jitter").value);
+    return params;
+  }
+
+  function qsSignal(){
+    const params = qsCommon();
+    params.set("signal", $("signal").value);
+    params.set("freq",   $("freq").value);
+    params.set("amp",    $("amp").value);
+    // encode mitigation list
+    if (mitigations.length){
+      const spec = mitigations.map(m => `${m.method}:${m.param}`).join(",");
+      params.set("methods", spec);
+    }
+    params.set("_", Date.now().toString());
+    return params.toString();
+  }
+
+  function qsImage(mode, method="", mparam=""){
+    const params = qsCommon();
+    params.set("mode", mode);
+    params.set("height", $("imgH").value);
+    const url = $("imgURL").value.trim();
+    if (url) {
+      params.set("source", "url");
+      params.set("url", url);
+    } else {
+      params.set("source", "uploaded");
+    }
+    if (mode === "mit") {
+      params.set("method", method);
+      params.set("mparam", mparam);
+    }
+    params.set("_", Date.now().toString());
+    return params.toString();
+  }
+
+  function refreshSignal(){
+    const src = "{{ url_for('plot_mit_signal') }}" + "?" + qsSignal();
+    $("sigPlot").src = src;
+    const g=$("gamma").value,l=$("lam").value,p=$("pdep").value,d=$("depth").value,j=$("jitter").value;
+    $("sigCap").textContent =
+      `Signal=${$("signal").value}, freq=${$("freq").value}, amp=${$("amp").value}. ` +
+      `Noise: γ=${g}, λ=${l}, p=${p}, depth=${d}, jitter=${j}. ` +
+      (mitigations.length ? `Mitigations: ${mitigations.map(m => m.method.toUpperCase() + "(" + m.param + ")").join(", ")}` : "No mitigation added yet.");
+  }
+
+  function refreshImage(){
+    $("imgClean").src = "{{ url_for('plot_mit_image') }}" + "?" + qsImage("clean");
+    $("imgNoisy").src = "{{ url_for('plot_mit_image') }}" + "?" + qsImage("noisy");
+    const group = $("imgMitGroup");
+    group.innerHTML = "";
+    mitigations.forEach(m => {
+      const wrap = document.createElement("div");
+      wrap.innerHTML = `<div class="small muted">${m.method.toUpperCase()}</div>`;
+      const img = document.createElement("img");
+      img.className = "thumb";
+      img.src = "{{ url_for('plot_mit_image') }}" + "?" + qsImage("mit", m.method, m.param);
+      wrap.appendChild(img);
+      group.appendChild(wrap);
+    });
+    const g=$("gamma").value,l=$("lam").value,p=$("pdep").value,d=$("depth").value,j=$("jitter").value;
+    $("imgCap").textContent =
+      `Image height=${$("imgH").value}. Noise: γ=${g}, λ=${l}, p=${p}, depth=${d}, jitter=${j}. ` +
+      (mitigations.length ? `Mitigations shown: ${mitigations.map(m => m.method.toUpperCase()+"("+m.param+")").join(", ")}` : "No mitigation added yet.");
+  }
+
+  async function refreshAll(){
+    refreshSignal();
+    refreshImage();
+  }
+
+  // initial
+  lastNoiseKey = buildNoiseKey();
+  refreshAll();
+})();
+</script>
+{% endblock %}

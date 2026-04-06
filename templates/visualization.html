@@ -1,0 +1,294 @@
+{% extends "base.html" %}
+{% block title %}Noise Visualization · QNoise Studio{% endblock %}
+{% block content %}
+<section class="page viz-bg">
+  <div class="container">
+    <h1 class="page-title">Noise Visualization</h1>
+    <p class="page-desc">
+      Explore different input signals and see how noise changes them. Upload an image to create colorful noisy variants.
+    </p>
+
+    <!-- Controls -->
+    <section class="panel translucent">
+      <h2>Noise & Signal Controls</h2>
+      <form id="controls" class="grid sliders" onsubmit="return false;">
+        <label>
+          Signal type
+          <!-- RENAMED id from 'signal' to 'signalType' -->
+          <select id="signalType">
+            <option value="sine" selected>Sine</option>
+            <option value="square">Square</option>
+            <option value="triangle">Triangle</option>
+            <option value="sawtooth">Sawtooth</option>
+            <option value="chirp">Chirp (linear)</option>
+            <option value="step">Step</option>
+            <option value="expdecay">Exponential decay</option>
+          </select>
+        </label>
+
+        <label>
+          Amplitude damping γ
+          <input id="gamma" type="range" min="0" max="1" step="0.001" value="0.30" oninput="v_gamma.textContent=this.value">
+          <span class="val" id="v_gamma">0.30</span>
+        </label>
+        <label>
+          Phase damping λφ
+          <input id="lambda" type="range" min="0" max="1" step="0.001" value="0.20" oninput="v_lambda.textContent=this.value">
+          <span class="val" id="v_lambda">0.20</span>
+        </label>
+        <label>
+          Depolarizing p
+          <input id="pdep" type="range" min="0" max="1" step="0.001" value="0.10" oninput="v_pdep.textContent=this.value">
+          <span class="val" id="v_pdep">0.10</span>
+        </label>
+        <label>
+          Depth (Ry layers)
+          <input id="depth" type="range" min="1" max="12" step="1" value="1" oninput="v_depth.textContent=this.value">
+          <span class="val" id="v_depth">1</span>
+        </label>
+
+        <!-- Core signal params -->
+        <label>
+          Sine/Chirp f₀ (Hz)
+          <input id="freq" type="number" min="0" step="0.1" value="2">
+        </label>
+        <label>
+          Amplitude
+          <input id="amp" type="number" min="0" step="0.1" value="1.0">
+        </label>
+        <label>
+          Jitter scale
+          <input id="scale" type="number" min="0" step="0.1" value="1.0">
+        </label>
+
+        <!-- Extra signal params -->
+        <label>
+          Duty (square, 0–1)
+          <input id="duty" type="number" min="0" max="1" step="0.01" value="0.5">
+        </label>
+        <label>
+          Slope (sawtooth, -1..1)
+          <input id="slope" type="number" min="-1" max="1" step="0.1" value="1.0">
+        </label>
+        <label>
+          Chirp f₁ (Hz)
+          <input id="f1" type="number" min="0" step="0.1" value="6.0">
+        </label>
+        <label>
+          Step time (0–1)
+          <input id="step_time" type="number" min="0" max="1" step="0.01" value="0.5">
+        </label>
+        <label>
+          τ (exp decay)
+          <input id="tau" type="number" min="0.01" step="0.01" value="0.5">
+        </label>
+
+        <!-- Image settings -->
+        <label>
+          Image height (px)
+          <input id="height" type="number" min="96" step="16" value="224">
+        </label>
+
+        <div class="actions wide">
+          <button id="addLine" type="button">Add Line (signal)</button>
+          <button id="clearLines" type="button" class="ghost">Clear Lines</button>
+          <button id="addImage" type="button">Add Noisy Image</button>
+          <button id="clearImages" type="button" class="ghost">Clear Images</button>
+
+          <label class="upload">
+            <input id="uploadFile" type="file" accept="image/*" hidden>
+            <span class="btn">Upload Image</span>
+          </label>
+          <span class="hint">Default source is the wallpaper unless you upload.</span>
+        </div>
+      </form>
+    </section>
+
+    <!-- Signal -->
+    <section class="panel">
+      <h2>Signal: Clean + Multiple Noisy Lines (Single Plot)</h2>
+      <!-- KEEP the image id as 'signal' -->
+      <img id="signal" alt="signal plot" />
+      <p id="signalCaption" class="caption"></p>
+    </section>
+
+    <!-- Image -->
+    <section class="panel">
+      <h2>Image: Clean Reference + Noisy Gallery (Color, fixed height, keeps aspect ratio)</h2>
+      <figure class="fig">
+        <img id="cleanImage" alt="clean reference image" />
+        <figcaption id="cleanCaption" class="caption"></figcaption>
+      </figure>
+      <div id="imageGallery" class="image-grid"></div>
+      <p class="hint">Click “Add Noisy Image” to generate noisy variants (captions list all parameters).</p>
+    </section>
+  </div>
+</section>
+
+<script>
+(function(){
+  const $ = (id) => document.getElementById(id);
+
+  let signalLines = [];   // ["ad:0.300", ...]
+  let useUploaded = false;
+  const defaultImageURL = "https://cdn.wallpapersafari.com/53/57/HWpn6R.jpg";
+  const fmt = (x, d=3) => Number(x).toFixed(d);
+
+  function params(){
+    return {
+      // READ FROM signalType NOW
+      signal: $("signalType").value,
+      gamma: parseFloat($("gamma").value),
+      lambda: parseFloat($("lambda").value),
+      pdep: parseFloat($("pdep").value),
+      depth: parseInt($("depth").value, 10),
+      freq: parseFloat($("freq").value),
+      amp: parseFloat($("amp").value),
+      scale: parseFloat($("scale").value),
+      duty: parseFloat($("duty").value),
+      slope: parseFloat($("slope").value),
+      f1: parseFloat($("f1").value),
+      step_time: parseFloat($("step_time").value),
+      tau: parseFloat($("tau").value),
+      height: parseInt($("height").value, 10)
+    };
+  }
+
+  // ---------- SIGNAL ----------
+  function buildSignalSrc(p, lines) {
+    const qs = new URLSearchParams({
+      signal: p.signal,
+      lines: (lines && lines.length ? lines.join(",") : ""),
+      freq: p.freq, amp: p.amp, scale: p.scale,
+      duty: p.duty, slope: p.slope, f1: p.f1,
+      step_time: p.step_time, tau: p.tau,
+      _: Date.now().toString()
+    });
+    return "{{ url_for('plot_signal') }}" + "?" + qs.toString();
+  }
+
+  function renderSignal(){
+    if (signalLines.length === 0){
+      signalLines = [`ad:${fmt(params().gamma)}`];
+    }
+    const p = params();
+
+    const img = $("signal"); // this is the IMG, no longer conflicts
+    img.onerror = () => {
+      $("signalCaption").innerHTML =
+        '⚠️ Failed to load signal image. Please try again and check the server console.';
+    };
+    img.src = buildSignalSrc(p, signalLines);
+
+    const linesPretty = signalLines.map(s => {
+      const [m, v] = s.split(":");
+      const name = m === "ad" ? "AD, γ" : m === "deph" ? "Deph, λ" : m === "dep" ? "Dep, p" : m;
+      return `${name}=${fmt(v)}`;
+    }).join(" · ");
+
+    $("signalCaption").innerHTML =
+      `<strong>Clean</strong> (${p.signal}) with f₀=${fmt(p.freq,2)}, amp=${fmt(p.amp,2)}. ` +
+      `<strong>Noisy lines</strong>: ${linesPretty || "—"}. ` +
+      `<span class="muted">Globals: depth=${p.depth}, jitter scale=${fmt(p.scale,2)}, λφ=${fmt(p.lambda)}, p=${fmt(p.pdep)}, duty=${fmt(p.duty,2)}, slope=${fmt(p.slope,2)}, f₁=${fmt(p.f1,2)}, step_time=${fmt(p.step_time,2)}, τ=${fmt(p.tau,2)}.</span>`;
+  }
+
+  $("addLine").addEventListener("click", ()=>{
+    const g = fmt(params().gamma);
+    signalLines.push(`ad:${g}`);
+    renderSignal();
+  });
+  $("clearLines").addEventListener("click", ()=>{
+    signalLines = [];
+    renderSignal();
+  });
+  // LISTEN TO signalType CHANGES
+  $("signalType").addEventListener("change", renderSignal);
+
+  // ---------- IMAGES ----------
+  function renderCleanImage(){
+    const p = params();
+    const qs = new URLSearchParams({ height: p.height, _: Date.now().toString() });
+    if (useUploaded){
+      qs.set("source", "uploaded");
+    } else {
+      qs.set("source", "url");
+      qs.set("url", defaultImageURL);
+    }
+    $("cleanImage").src = "{{ url_for('plot_image_clean') }}" + "?" + qs.toString();
+
+    $("cleanCaption").innerHTML =
+      `Clean reference (color, no noise). <span class="muted">Source: ${useUploaded ? "Uploaded image" : "Wallpaper"}; fixed height=${p.height}px; keeps aspect ratio.</span>`;
+  }
+
+  function addNoisyImage(){
+    const p = params();
+    const qs = new URLSearchParams({
+      model: "ad",
+      param: p.gamma,
+      height: p.height,
+      _: Date.now().toString()
+    });
+    if (useUploaded){
+      qs.set("source", "uploaded");
+    } else {
+      qs.set("source", "url");
+      qs.set("url", defaultImageURL);
+    }
+
+    const fig = document.createElement("figure");
+    fig.className = "fig";
+    const img = new Image();
+    img.className = "noisy";
+    img.alt = "noisy image";
+    img.src = "{{ url_for('plot_image') }}" + "?" + qs.toString();
+
+    const cap = document.createElement("figcaption");
+    cap.className = "caption";
+    cap.innerHTML =
+      `Noisy (AD, γ=${fmt(p.gamma)}). <span class="muted">Other vars: λφ=${fmt(p.lambda)}, p=${fmt(p.pdep)}, depth=${p.depth}; fixed height=${p.height}px; keeps aspect ratio.</span>`;
+
+    const del = document.createElement("button");
+    del.className = "danger small";
+    del.textContent = "Delete";
+    del.addEventListener("click", ()=> fig.remove());
+
+    fig.appendChild(img);
+    fig.appendChild(cap);
+    fig.appendChild(del);
+    document.getElementById("imageGallery").prepend(fig);
+  }
+
+  $("addImage").addEventListener("click", addNoisyImage);
+  $("clearImages").addEventListener("click", ()=>{
+    document.getElementById("imageGallery").innerHTML = "";
+  });
+
+  // ---------- Upload ----------
+  $("uploadFile").addEventListener("change", async (e)=>{
+    const file = e.target.files[0];
+    if (!file) return;
+    const form = new FormData();
+    form.append("file", file);
+    try{
+      const resp = await fetch("{{ url_for('upload_image') }}", { method: "POST", body: form });
+      const data = await resp.json();
+      if (data.ok){
+        useUploaded = true;
+        renderCleanImage();
+      } else {
+        alert("Upload failed: " + (data.error || "unknown"));
+      }
+    } catch(err){
+      alert("Upload failed.");
+    }
+  });
+  document.querySelector(".upload .btn").addEventListener("click", ()=>{
+    $("uploadFile").click();
+  });
+
+  // Initial render
+  renderSignal();
+  renderCleanImage();
+})();
+</script>
+{% endblock %}

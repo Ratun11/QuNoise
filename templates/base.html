@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}QNoise Studio{% endblock %}</title>
+  <meta name="description" content="Interactive Quantum Noise & Mitigation Simulator">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+  <script defer src="{{ url_for('static', filename='js/app.js') }}"></script>
+</head>
+<body>
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="{{ url_for('home') }}">
+      <img src="{{ url_for('static', filename='img/logo.svg') }}" alt="" width="28" height="28"/>
+      <span class="brand-text">QuNoise Simulator</span>
+    </a>
+    <button class="hamburger" aria-label="Toggle menu" aria-expanded="false" aria-controls="primary-nav">
+      <span></span><span></span><span></span>
+    </button>
+    <nav id="primary-nav" class="nav" aria-label="Primary">
+      <a class="nav-link {% if request.path == url_for('home') %}active{% endif %}" href="{{ url_for('home') }}">Home</a>
+      <a class="nav-link {% if request.path == url_for('visualization') %}active{% endif %}" href="{{ url_for('visualization') }}">Noise Visualization</a>
+
+      <a class="nav-link {% if request.path == url_for('methods') %}active{% endif %}" href="{{ url_for('methods') }}">Mitigation Methods</a>
+
+            <!-- New split benchmark pages -->
+      <!-- <a class="nav-link {% if request.path == url_for('benchmarks_noise') %}active{% endif %}" href="{{ url_for('benchmarks_noise') }}">Benchmarks: Noise</a> -->
+      <a class="nav-link {% if request.path == url_for('benchmarks_mit') %}active{% endif %}" href="{{ url_for('benchmarks_mit') }}">Benchmarks: Mitigation</a>
+
+      <!-- (Optional) keep the original combined page link if you still use it -->
+      <!--  <a class="nav-link {% if request.path == url_for('benchmarks') %}active{% endif %}" href="{{ url_for('benchmarks') }}">Benchmarks (Live)</a> -->
+
+
+      <a class="nav-link {% if request.path == url_for('docs') %}active{% endif %}" href="{{ url_for('docs') }}">Docs & Guides</a>
+      <a class="nav-link {% if request.path == url_for('about') %}active{% endif %}" href="{{ url_for('about') }}">About</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  {% block content %}{% endblock %}
+</main>
+
+<footer class="site-footer">
+  <div class="container footer-inner">
+    © 2026 · NIS Lab UAH · Built for learning & research · <a href="{{ url_for('docs') }}">Docs</a> · Ratun Rahman
+    <!-- <p>Remove for CVPR</p> -->
+  </div>
+</footer>
+</body>
+</html>

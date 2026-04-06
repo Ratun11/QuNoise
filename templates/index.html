@@ -1,0 +1,45 @@
+
+{% extends "base.html" %}
+{% block title %}Home · QNoise Studio{% endblock %}
+{% block content %}
+<section class="hero">
+  <div class="container hero-inner">
+    <div class="hero-text">
+      <h1>QNoise Studio</h1>
+      <p class="tagline">Interactive Quantum Noise & Mitigation Simulator</p>
+      <p class="lede">
+        Explore how amplitude damping, phase damping, and depolarizing channels distort quantum circuits —
+        and learn to counteract them with modern mitigation like Zero-Noise Extrapolation (ZNE).
+      </p>
+      <div class="cta-group">
+        <a class="btn primary" href="{{ url_for('visualization') }}">Open Noise Visualization</a>
+        <a class="btn ghost" href="{{ url_for('methods') }}">Browse Mitigation Methods</a>
+      </div>
+    </div>
+    <div class="hero-art" aria-hidden="true">
+      <div class="pulse"></div>
+      <div class="wave"></div>
+    </div>
+  </div>
+</section>
+
+<section class="feature-cards">
+  <div class="container grid-3">
+    <article class="card">
+      <h3>See Noise in Action</h3>
+      <p>Plot expectation values, track bias and variance, and compare noisy vs. mitigated outputs.</p>
+      <a href="{{ url_for('visualization') }}" class="card-link">Start Visualizing →</a>
+    </article>
+    <article class="card">
+      <h3>Learn the Methods</h3>
+      <p>From folding-based ZNE to channel-modeling and robust fitting — pages ready for your notes.</p>
+      <a href="{{ url_for('methods') }}" class="card-link">Explore Methods →</a>
+    </article>
+    <article class="card">
+      <h3>Documentation</h3>
+      <p>Project structure, metrics, and extensibility guidelines for students and researchers.</p>
+      <a href="{{ url_for('docs') }}" class="card-link">Read Docs →</a>
+    </article>
+  </div>
+</section>
+{% endblock %}

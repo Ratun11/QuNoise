@@ -1,0 +1,451 @@
+{% extends "base.html" %}
+{% block title %}Benchmarks (Live) · QNoise Studio{% endblock %}
+{% block content %}
+<section class="page">
+  <div class="container">
+    <h1 class="page-title">Benchmarks (Live)</h1>
+    <p class="page-desc">
+      Add multiple runs with different datasets and noise settings. The <strong>first run</strong> includes a
+      <strong>clean (noiseless)</strong> baseline for comparison; later runs plot noisy lines only.
+    </p>
+
+    <!-- Slightly larger fonts just for this page -->
+    <style>
+      .page-title { font-size: 1.9rem; }
+      .page-desc { font-size: 1.05rem; }
+      .panel h2 { font-size: 1.25rem; }
+      .caption { font-size: 1.0rem; }
+      .run-list { list-style: none; padding-left: 0; display: grid; gap: 0.5rem; }
+      .run-list li { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: .6rem; }
+      .dot { width: 12px; height: 12px; border-radius: 999px; display: inline-block; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+      .small { font-size: .95rem; }
+      .muted { opacity: .75; }
+      canvas { max-width: 100%; }
+      .actions .btn-inline { margin-left: .5rem; }
+    </style>
+
+    <section class="panel translucent">
+      <h2>Run Settings</h2>
+      <form id="benchForm" class="grid sliders" onsubmit="return false;">
+        <label>
+          Dataset
+          <select id="dataset">
+            <option value="mnist" selected>MNIST</option>
+            <option value="fashionmnist">FashionMNIST</option>
+            <option value="cifar10">CIFAR-10</option>
+            <option value="signal1d">Signal-1D</option>
+          </select>
+        </label>
+
+        <!-- MULTI-VARIABLE NOISE -->
+        <label>
+          Amplitude damping γ
+          <input id="gamma" type="range" min="0" max="1" step="0.001" value="0.20"
+                 oninput="v_gamma.textContent=this.value">
+          <span class="val" id="v_gamma">0.20</span>
+        </label>
+        <label>
+          Phase damping λ
+          <input id="lam" type="range" min="0" max="1" step="0.001" value="0.10"
+                 oninput="v_lam.textContent=this.value">
+          <span class="val" id="v_lam">0.10</span>
+        </label>
+        <label>
+          Depolarizing p
+          <input id="pdep" type="range" min="0" max="1" step="0.001" value="0.05"
+                 oninput="v_pdep.textContent=this.value">
+          <span class="val" id="v_pdep">0.05</span>
+        </label>
+        <label>
+          Depth (Ry layers)
+          <input id="depth" type="range" min="1" max="12" step="1" value="1"
+                 oninput="v_depth.textContent=this.value">
+          <span class="val" id="v_depth">1</span>
+        </label>
+        <label>
+          Jitter scale
+          <input id="jitter" type="number" min="0" step="0.1" value="0.0">
+        </label>
+
+        <label>
+          Local epochs
+          <input id="epochs" type="number" min="1" max="2000" step="1" value="100">
+        </label>
+        <label>
+          Demo delay (s)
+          <input id="delay" type="number" min="0" step="0.05" value="0.05">
+        </label>
+        <label>
+          RNG seed
+          <input id="seed" type="number" step="1" value="0">
+        </label>
+
+        <label class="wide">
+          Run label
+          <input id="label" type="text" placeholder="e.g., MNIST γ=0.2, λ=0.1, p=0.05">
+        </label>
+
+        <div class="actions">
+          <button id="addRun" type="button">Add Run</button>
+          <button id="stopAll" type="button" class="ghost" disabled>Stop All</button>
+          <button id="downloadAcc"  type="button" class="btn-inline">Download Accuracy PNG</button>
+          <button id="downloadLoss" type="button" class="btn-inline">Download Loss PNG</button>
+          <button id="downloadCSV"  type="button" class="btn-inline">Download CSV</button>
+          <span id="status" class="hint">idle</span>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <h2>Accuracy vs Epochs</h2>
+      <canvas id="accChart"></canvas>
+      <p class="caption" id="accCaption">—</p>
+    </section>
+
+    <section class="panel">
+      <h2>Loss vs Epochs</h2>
+      <canvas id="lossChart"></canvas>
+      <p class="caption" id="lossCaption">—</p>
+    </section>
+
+    <section class="panel">
+      <h2>Active Runs</h2>
+      <ul id="runList" class="run-list"></ul>
+    </section>
+  </div>
+</section>
+
+<!-- Chart.js CDN -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+<script>
+(function(){
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- Global chart font bump ----------
+  Chart.defaults.font.size = 14;
+  Chart.defaults.plugins.legend.labels.font = Chart.defaults.font;
+
+  // ---------- Colors (no black/white) ----------
+  const COLORS = ["#1f77b4","#d62728","#2ca02c","#ff7f0e","#9467bd","#17becf","#e377c2","#bcbd22","#8c564b"];
+  let colorPtr = 0;
+  function nextColor(){ const c = COLORS[colorPtr % COLORS.length]; colorPtr += 1; return c; }
+  function toRGBA(hex, alpha){
+    const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+    if (!m) return hex;
+    const r=parseInt(m[1],16), g=parseInt(m[2],16), b=parseInt(m[3],16);
+    return `rgba(${r},${g},${b},${alpha})`;
+  }
+
+  // ---------- State ----------
+  let nextRunId = 1;
+  let firstRunDone = false; // only the first run includes a clean baseline
+  // runId -> { esNoisy, esClean?, label, datasets, maxEpoch, includeClean }
+  const runs = new Map();
+
+  // Shared X axis labels
+  const epochsLabels = [];
+
+  // Charts
+  const accChart = new Chart($("accChart").getContext("2d"), {
+    type: "line",
+    data: { labels: epochsLabels, datasets: [] },
+    options: {
+      animation: false,
+      responsive: true,
+      scales: { y: { min: 0, max: 1, title: { display: true, text: "Accuracy" } },
+                x: { title: { display: true, text: "Epoch" } } }
+    }
+  });
+  const lossChart = new Chart($("lossChart").getContext("2d"), {
+    type: "line",
+    data: { labels: epochsLabels, datasets: [] },
+    options: {
+      animation: false,
+      responsive: true,
+      scales: { y: { title: { display: true, text: "Loss" } },
+                x: { title: { display: true, text: "Epoch" } } }
+    }
+  });
+
+  function ensureEpochLabelLen(n){
+    while (epochsLabels.length < n) epochsLabels.push(epochsLabels.length + 1);
+  }
+
+  function addNoisyDatasets(label, color){
+    const accNoisy = { label: label + " — Acc (noisy)", data: [], borderWidth: 2, pointRadius: 2,
+                       borderColor: color, backgroundColor: color, tension: 0.2 };
+    const lossNoisy = { label: label + " — Loss (noisy)", data: [], borderWidth: 2, pointRadius: 2,
+                        borderColor: color, backgroundColor: color, tension: 0.2 };
+    accChart.data.datasets.push(accNoisy);
+    lossChart.data.datasets.push(lossNoisy);
+    accChart.update(); lossChart.update();
+    return { accNoisy, lossNoisy };
+  }
+
+  function addCleanDatasets(label, color){
+    const translucent = toRGBA(color, 0.55);
+    const accClean = { label: label + " — Acc (clean)", data: [], borderWidth: 2, pointRadius: 0,
+                       borderColor: translucent, backgroundColor: translucent, borderDash: [6,4], tension: 0.2 };
+    const lossClean = { label: label + " — Loss (clean)", data: [], borderWidth: 2, pointRadius: 0,
+                        borderColor: translucent, backgroundColor: translucent, borderDash: [6,4], tension: 0.2 };
+    accChart.data.datasets.push(accClean);
+    lossChart.data.datasets.push(lossClean);
+    accChart.update(); lossChart.update();
+    return { accClean, lossClean };
+  }
+
+  function removeDatasets(ds){
+    if (ds.accNoisy) accChart.data.datasets = accChart.data.datasets.filter(d => d !== ds.accNoisy && d !== ds.accClean);
+    if (ds.lossNoisy) lossChart.data.datasets = lossChart.data.datasets.filter(d => d !== ds.lossNoisy && d !== ds.lossClean);
+    accChart.update(); lossChart.update();
+  }
+
+  function setButtons(){
+    const any = runs.size > 0;
+    $("stopAll").disabled = !any;
+    $("status").textContent = any ? "streaming…" : "idle";
+  }
+
+  // ---- RESET EVERYTHING (called on dataset change) ----
+  function fullReset(){
+    // Stop streams
+    for (const [id, r] of runs.entries()){
+      try { r.esNoisy && r.esNoisy.close(); } catch(e){}
+      try { r.esClean && r.esClean.close(); } catch(e){}
+    }
+    runs.clear();
+
+    // Clear charts
+    accChart.data.datasets = [];
+    lossChart.data.datasets = [];
+    epochsLabels.length = 0;
+    accChart.update(); lossChart.update();
+
+    // Reset UI bits
+    $("runList").innerHTML = "";
+    $("accCaption").textContent = "—";
+    $("lossCaption").textContent = "—";
+    $("status").textContent = "idle";
+    $("stopAll").disabled = true;
+
+    // Reset color rotation and first-run flag
+    colorPtr = 0;
+    firstRunDone = false;
+    nextRunId = 1;
+  }
+
+  // When dataset changes, clear everything
+  $("dataset").addEventListener("change", fullReset);
+
+  function addRun(){
+    const dataset = $("dataset").value;
+    const gamma = parseFloat($("gamma").value);
+    const lam   = parseFloat($("lam").value);
+    const pdep  = parseFloat($("pdep").value);
+    const depth = parseInt($("depth").value, 10);
+    const jitter= parseFloat($("jitter").value);
+
+    const epochs = parseInt($("epochs").value, 10);
+    const delay  = parseFloat($("delay").value);
+    const seed   = parseInt($("seed").value, 10);
+
+    const label = $("label").value.trim() || `${dataset} γ=${gamma.toFixed(2)}, λ=${lam.toFixed(2)}, p=${pdep.toFixed(2)}, d=${depth}, j=${jitter}`;
+
+    const runId = String(nextRunId++);
+    const color = nextColor();
+
+    // Always add NOISY datasets
+    const noisyDS = addNoisyDatasets(label, color);
+    let cleanDS = null;
+
+    // Only for the FIRST run, add a clean baseline
+    const includeClean = !firstRunDone;
+    if (includeClean) {
+      cleanDS = addCleanDatasets(label, color);
+    }
+
+    // Start NOISY stream
+    const qsNoisy = new URLSearchParams({
+      dataset, gamma, lam, pdep, depth, jitter, epochs, delay, seed,
+      label: label + " (noisy)", run_id: runId + ":noisy", _: Date.now().toString()
+    });
+    const esNoisy = new EventSource("{{ url_for('train_run') }}" + "?" + qsNoisy.toString());
+
+    // Start CLEAN stream only for first run
+    let esClean = null;
+    if (includeClean) {
+      const qsClean = new URLSearchParams({
+        dataset, gamma: 0, lam: 0, pdep: 0, depth: 1, jitter: 0, epochs, delay, seed,
+        label: label + " (clean)", run_id: runId + ":clean", _: Date.now().toString()
+      });
+      esClean = new EventSource("{{ url_for('train_run') }}" + "?" + qsClean.toString());
+    }
+
+    runs.set(runId, {
+      esNoisy, esClean,
+      label,
+      datasets: { ...noisyDS, ...(cleanDS || {}) },
+      maxEpoch: 0,
+      includeClean
+    });
+    setButtons();
+    addRunRow(runId, color, gamma, lam, pdep, depth, jitter, includeClean);
+
+    esNoisy.addEventListener("epoch", (ev) => {
+      const msg = JSON.parse(ev.data);
+      const r = runs.get(runId); if (!r) return;
+
+      ensureEpochLabelLen(msg.epoch);
+      r.datasets.accNoisy.data[msg.epoch - 1]  = msg.acc;
+      r.datasets.lossNoisy.data[msg.epoch - 1] = msg.loss;
+      r.maxEpoch = Math.max(r.maxEpoch, msg.epoch);
+      accChart.update(); lossChart.update();
+
+      $("accCaption").textContent =
+        `Epoch ${msg.epoch}/${epochs} — ${label} · Acc(noisy)=${(msg.acc*100).toFixed(2)}%`;
+      $("lossCaption").textContent =
+        `Epoch ${msg.epoch}/${epochs} — ${label} · Loss(noisy)=${msg.loss.toFixed(4)}`;
+    });
+
+    if (includeClean && esClean) {
+      esClean.addEventListener("epoch", (ev) => {
+        const msg = JSON.parse(ev.data);
+        const r = runs.get(runId); if (!r) return;
+
+        ensureEpochLabelLen(msg.epoch);
+        r.datasets.accClean.data[msg.epoch - 1]  = msg.acc;
+        r.datasets.lossClean.data[msg.epoch - 1] = msg.loss;
+        r.maxEpoch = Math.max(r.maxEpoch, msg.epoch);
+        accChart.update(); lossChart.update();
+
+        $("accCaption").textContent += ` · Acc(clean)=${(msg.acc*100).toFixed(2)}%`;
+        $("lossCaption").textContent += ` · Loss(clean)=${msg.loss.toFixed(4)}`;
+      });
+    }
+
+    const markStatus = (runId, status) => {
+      const li = document.querySelector(`li[data-run-id="${runId}"]`);
+      if (li) li.querySelector(".status").textContent = status;
+    };
+
+    esNoisy.addEventListener("done", () => { markStatus(runId, "noisy done"); esNoisy.close(); });
+    esNoisy.addEventListener("error", () => { markStatus(runId, "noisy error"); esNoisy.close(); });
+
+    if (includeClean && esClean) {
+      esClean.addEventListener("done", () => { markStatus(runId, "clean done"); esClean.close(); });
+      esClean.addEventListener("error", () => { markStatus(runId, "clean error"); esClean.close(); });
+    }
+
+    // Mark that we've handled the first-run baseline
+    if (!firstRunDone) firstRunDone = true;
+  }
+
+  function addRunRow(runId, color, gamma, lam, pdep, depth, jitter, includeClean){
+    const r = runs.get(runId);
+    const li = document.createElement("li");
+    li.dataset.runId = runId;
+    li.innerHTML = `
+      <span class="dot" style="background:${color};"></span>
+      <span class="mono">${r.label}</span>
+      <span class="muted small">γ=${gamma.toFixed(2)}, λ=${lam.toFixed(2)}, p=${pdep.toFixed(2)}, d=${depth}, j=${jitter} ${includeClean ? "(+ clean baseline)" : ""}</span>
+      <span class="status">live</span>
+      <button class="danger small">Remove</button>
+    `;
+    li.querySelector("button").addEventListener("click", () => removeRun(runId));
+    $("runList").appendChild(li);
+  }
+
+  function removeRun(runId){
+    const r = runs.get(runId);
+    if (!r) return;
+    try { r.esNoisy && r.esNoisy.close(); } catch(e){}
+    try { r.esClean && r.esClean.close(); } catch(e){}
+    removeDatasets(r.datasets);
+    const li = document.querySelector(`li[data-run-id="${runId}"]`);
+    if (li && li.parentNode) li.parentNode.removeChild(li);
+    runs.delete(runId);
+    setButtons();
+  }
+
+  function stopAll(){ Array.from(runs.keys()).forEach(removeRun); }
+
+  $("addRun").addEventListener("click", addRun);
+  $("stopAll").addEventListener("click", stopAll);
+
+  // ---- DOWNLOADS: separate buttons ----
+  $("downloadAcc").addEventListener("click", () => {
+    const dataset = $("dataset").value;
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const name = `benchmarks_${dataset}_${stamp}_accuracy.png`;
+    const dataURI = accChart.toBase64Image("image/png", 1.0);
+    downloadDataURI(dataURI, name);
+  });
+
+  $("downloadLoss").addEventListener("click", () => {
+    const dataset = $("dataset").value;
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const name = `benchmarks_${dataset}_${stamp}_loss.png`;
+    const dataURI = lossChart.toBase64Image("image/png", 1.0);
+    downloadDataURI(dataURI, name);
+  });
+
+  $("downloadCSV").addEventListener("click", () => {
+    const dataset = $("dataset").value;
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const base = `benchmarks_${dataset}_${stamp}`;
+
+    const maxEpochs = epochsLabels.length || 0;
+    const cols = [{ name: "Epoch", getter: (i)=> (i+1) }];
+
+    // Collect all series from both charts
+    const addChartCols = (chart) => {
+      chart.data.datasets.forEach(ds => {
+        const name = ds.label || "series";
+        cols.push({
+          name,
+          getter: (i) => {
+            const v = (ds.data && ds.data[i] != null) ? ds.data[i] : "";
+            return (typeof v === "number") ? v : (v ?? "");
+          }
+        });
+      });
+    };
+    addChartCols(accChart);
+    addChartCols(lossChart);
+
+    let csv = cols.map(c => escapeCSV(c.name)).join(",") + "\n";
+    for (let i = 0; i < maxEpochs; i++){
+      csv += cols.map(c => escapeCSV(c.getter(i))).join(",") + "\n";
+    }
+    downloadBlob(new Blob([csv], {type: "text/csv"}), `${base}_results.csv`);
+  });
+
+  function escapeCSV(v){
+    if (v === null || v === undefined) return "";
+    const s = String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+
+  function downloadDataURI(dataURI, filename){
+    const a = document.createElement("a");
+    a.href = dataURI;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  function downloadBlob(blob, filename){
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+})();
+</script>
+{% endblock %}
